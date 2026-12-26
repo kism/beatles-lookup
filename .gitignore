@@ -1,6 +1,5 @@
 node_modules/
-dist/
-.wrangler/
+.cloudflare/
 data/cache/
 src/generated/
 .venv/

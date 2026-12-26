@@ -2,14 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-A static single-page site: type a Beatles song and see who wrote it, who sang it, and the personnel. Vite, with the Cloudflare Vite plugin (`vite.config.ts`), builds it into an assets-only Worker in `dist/` (`wrangler.jsonc`, served at `beatles.autist.network`). Deployment happens by linking the repo in Cloudflare Workers. Tooling follows `../cloudflare-page-template`. The package manager is pnpm (`packageManager` in `package.json`).
+A static single-page site: type a Beatles song and see who wrote it, who sang it, and the personnel. Vite, with the Cloudflare Vite plugin (`vite.config.ts`), builds it into an assets-only Worker in `.cloudflare/output/` (`cloudflare.config.ts`, served at `beatles.autist.network`). Deployment happens by linking the repo in Cloudflare Workers. Tooling follows `../cloudflare-page-template`. The package manager is pnpm (`packageManager` in `package.json`).
 
 ## Commands
 
 - `pnpm dev`: builds the data, then starts the Vite dev server.
-- `pnpm build`: runs `scripts/build.sh`. That builds the data, type-checks with tsc (`noEmit`), and then runs `vite build` into `dist/`. That also writes `dist/wrangler.json`, which `wrangler deploy` uses, so `wrangler.jsonc` has no `main` or `assets.directory`.
+- `pnpm build`: runs `scripts/build.sh`. That builds the data, type-checks with tsc (`noEmit`), and then runs `cf build` (which runs `vite build`) into `.cloudflare/output/`, which `cf deploy --prebuilt` uploads. Arguments replace `build`: `pnpm run build previews deploy` builds and deploys a Preview.
 - `pnpm typecheck`: builds the data, then runs tsc.
-- `pnpm preview`: serves `dist/` in workerd, as it would run deployed.
+- `pnpm preview`: serves the build in workerd, as it would run deployed.
 - `pnpm data`: `scripts/data/build.py` merges `data/scraped/` with `data/curated.json` into `src/generated/` (gitignored). It is stdlib Python and runs on the system `python3` (3.14+, hence `requires-python`), so CI and Cloudflare need python3 but not uv.
 - `pnpm lint:py`: Ruff (lint and format check) and ty over `scripts/`, configured in `pyproject.toml`. `uv run ruff format` applies formatting. The Python is a uv project: `uv sync` installs bs4, ruff and ty into `.venv/`.
 - `pnpm art`: `scripts/art.sh` (ImageMagick 6 `convert`) makes a 400×400 WebP thumbnail (`<release-slug>.webp`) next to each cover art original (`<release-slug>.{jpg,png}`) in `public/art/albums/` and `public/art/singles/`, and one with its shortest side 400 px, keeping the aspect ratio, for each member photo in `public/art/members/` (from `<name>.jpg` or `<name>-full.webp`). Both are committed and deployed: the page shows the thumbnail and links to the original. The slug is the release title, lowercased, with apostrophes dropped and other runs of non-alphanumerics turned into `-`.
@@ -22,8 +22,8 @@ A static single-page site: type a Beatles song and see who wrote it, who sang it
 
 ## Deploying
 
-- Production is `beatles.autist.network`. That's the top-level config in `wrangler.jsonc`, deployed by Workers Builds from the linked repo.
-- Non-production branches are deployed by Workers Builds with `wrangler preview` (needs the `previews` block) and served at `<branch>.beatles-preview.autist.network` (that route has `enabled: false, previews_enabled: true`) and on a workers.dev preview URL (`preview_urls`). Route changes only take effect after a production deploy.
+- Production is `beatles.autist.network`. The config is `cloudflare.config.ts`, deployed by Workers Builds from the linked repo with `cf deploy --prebuilt`.
+- Non-production branches are deployed by Workers Builds with `pnpm run build previews deploy` and served at `<branch>.beatles-preview.autist.network` (that domain has `production: false, previews: true`) and on a workers.dev preview URL (`previewUrls`). Route changes only take effect after a production deploy.
 
 ## Build gotchas
 
@@ -36,7 +36,7 @@ A static single-page site: type a Beatles song and see who wrote it, who sang it
 ## Pages
 
 - The front end is plain DOM in `src/`, with no framework: `dom.ts` (helpers), `songs.ts` (lookup and matching), `article.ts` (the song page), `search.ts` (the category list and search), `songwriting.ts` (the songwriting page), `router.ts` (`route`/`navigate`), `releases.ts`, and `main.ts`, which does the one-time setup and event listeners. Imports run one way only, in that order, with no cycles.
-- There are three pages in the one `index.html`: `/` (search, with `?song=Title`), `/releases` and `/songwriting`. `route()` in `router.ts` shows the right `<main>` from `location`. It runs on load, on `popstate` and after `navigate()`, which uses `pushState`, so there are no reloads. `wrangler.jsonc` sets `not_found_handling: "single-page-application"` so `/releases` and `/songwriting` serve `index.html`. Vite's dev server already does this.
+- There are three pages in the one `index.html`: `/` (search, with `?song=Title`), `/releases` and `/songwriting`. `route()` in `router.ts` shows the right `<main>` from `location`. It runs on load, on `popstate` and after `navigate()`, which uses `pushState`, so there are no reloads. `cloudflare.config.ts` sets `notFoundHandling: 'single-page-application'` so `/releases` and `/songwriting` serve `index.html`. Vite's dev server already does this.
 - A page opened from the releases page (a song, or a Beatle's songwriting page from a name in the track tables) gets history state `{ from: 'releases' }`, so any `a[data-nav]` link to `/releases` without a hash (the Releases tab, or the intro link) does `history.back()` rather than a new navigation. That returns to the same scroll position. Navigation is MonoBook-style tabs on the content box (`#tabs`), and `route()` marks the current one with `aria-current`. A single delegated click handler routes `data-nav` links. It also scrolls in-page `#` links (footnotes, Contents) without changing the URL, because a hash change would re-run `route()` and jump to the top. Before leaving the releases page, `navigate()` saves `scrollY` into its history entry, and `route()` restores it. `history.scrollRestoration` is `manual`.
 - `/` without a song is a Wikipedia category page: every song as a link under its first letter, in CSS columns (`categoryGroups` in `search.ts`). Typing hides the songs that don't match (`filterCategory`, using `matches()`) and updates the count line.
 - The search box sits in the `<header>` beside the tabs, on every page. Typing on another page first navigates to `/`. Enter opens the first match; Esc from anywhere focuses the box with its text selected.
